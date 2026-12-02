@@ -1,0 +1,39 @@
+# akimimi/rcs-open-api-client
+
+RCS 开放 API 的 PHP SDK，提供 AK/SK 鉴权、客户和营销计划接口、通话数据查询、PII 解密和 Webhook 验签。
+
+## 安装
+
+需要 PHP 7.3 或更新版本，以及 `curl`、`openssl` 和 `json` 扩展。
+
+```bash
+composer require akimimi/rcs-open-api-client
+```
+
+两个包使用同一套 PHP 类，Composer 会阻止同时安装。已有项目切换时，用 `composer why rcs/open-api-client` 查找仍依赖旧包的组件。先升级或替换这些组件，再在项目的 `composer.json` 中用公开包替换旧包的直接依赖并重新解析锁文件。
+
+## 快速开始
+
+```php
+require __DIR__ . '/vendor/autoload.php';
+
+use Rcs\OpenApi\RcsOpenApiClient;
+
+$client = new RcsOpenApiClient([
+    'baseUrl' => 'https://rcs.example.com',
+    'accessKeyId' => getenv('RCS_ACCESS_KEY'),
+    'secretKey' => getenv('RCS_SECRET_KEY'),
+]);
+
+$client->authenticate();
+
+$stats = $client->getCampaignExtractedFieldStats(
+    'cmp_xxx',
+    '2026-12-01',
+    '2026-12-02'
+);
+```
+
+API 基址和凭据由服务端管理员提供。提取字段统计接口需要营销计划和通话权限。查询范围按北京日期包含首尾，单次最多 366 天，截止日期支持当天。响应包含场景 ID、名称、模板别名，以及按场景配置顺序排列的字段分布。
+
+正式版本见 [CHANGELOG](CHANGELOG.md)。本 SDK 为专有软件。源码公开供查阅，使用和再分发须取得权利方授权。详见 [LICENSE](LICENSE)。
