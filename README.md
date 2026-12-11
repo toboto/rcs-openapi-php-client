@@ -36,4 +36,33 @@ $stats = $client->getCampaignExtractedFieldStats(
 
 API 基址和凭据由服务端管理员提供。提取字段统计接口需要营销计划和通话权限。查询范围按北京日期包含首尾，单次最多 366 天，截止日期支持当天。响应包含场景 ID、名称、模板别名，以及按场景配置顺序排列的字段分布。
 
+第四个参数可选，支持 `success`、`failure`、`no_effective_communication`。省略时统计成功、失败和待定。对应 API 部署后，`getCampaign()`、`updateCampaign()` 的 `lifecycle` 及 `getCampaignRound()` 的 `round.lifecycle` 返回各关键状态的时间。
+
 正式版本见 [CHANGELOG](CHANGELOG.md)。本 SDK 为专有软件。源码公开供查阅，使用和再分发须取得权利方授权。详见 [LICENSE](LICENSE)。
+
+## 营销线索筛选与统计（1.23.0）
+
+```php
+$client->listMarketingLeads(['scenarioAlias' => 'insurance_renewal', 'agentId' => 'agent-id']);
+$client->listCallRecords(['agentId' => 'agent-id']);
+$stats = $client->getMarketingLeadStats(
+    '2026-12-01T00:00:00+08:00',
+    '2026-12-02T00:00:00+08:00',
+    ['campaignId' => 'plan-id']
+);
+```
+
+统计时间包含秒和时区，包含开始时刻、排除结束时刻。可按场景 ID、场景别名或营销计划筛选。响应为 `total`、`pendingCount`、`successCount`、`failedCount`、`noActionCount`。提交外呼任务可选 `expireAt`，到期前尚未下发拨号的任务以 `failed / expired` 结束。
+
+## 外呼日报筛选
+
+```php
+$stats = $client->getOutboundDailyStatsWithFilters('2026-12-01', [
+    'scenarioId' => 'scenario-id',
+    'scenarioAlias' => 'insurance_renewal',
+    'campaignId' => 'plan-id',
+]);
+```
+
+原有 `getOutboundDailyStats($date)` 调用继续可用。三个筛选项均可选，同时传入时取交集。传 `null` 日期时查询北京时间今天。
+场景 ID 和模板别名按查询时的营销计划绑定匹配。

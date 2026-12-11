@@ -631,7 +631,7 @@ class RcsOpenApiClient
 
     /**
      * @param array $params page/pageSize/status/phoneNumber/campaignId/callId/from/to
-     *   + licensePlate(车牌搜索)/scenarioId/scenarioName(外呼场景过滤)
+     *   + licensePlate(车牌搜索)/scenarioId/scenarioName(外呼场景过滤)/agentId(实际外呼主体)
      *   + sortBy(startTime|outcome|scenario)/order(asc|desc)
      *   按 outcome/scenario 排序为内存排序，超 1000 条时响应带 sortScanLimited=true。
      *   每条记录附 scenarioId/scenarioName/marketingOutcome。
@@ -746,10 +746,25 @@ class RcsOpenApiClient
 
     // ==================== 营销线索 ====================
 
-    /** @param array $params page/pageSize/status/q(姓名/手机号/车牌)/leadFrom/leadTo/sortBy(leadAt|scenario)/order */
+    /** @param array $params page/pageSize/status/q(姓名/手机号/车牌)/leadFrom/leadTo/scenarioId/scenarioAlias/campaignId/agentId/sortBy(leadAt|scenario)/order */
     public function listMarketingLeads(array $params = []): array
     {
         return $this->request('GET', '/marketing-leads', $params);
+    }
+
+    /**
+     * 查询时间区间内新增线索的当前处理状态分布。
+     * @param string $startTime 包含秒和时区的日期时间，包含该时刻。
+     * @param string $endTime 包含秒和时区的日期时间，排除该时刻。
+     * @param array $filters 可选 scenarioId、scenarioAlias、campaignId。
+     * @return array 总数与四项处理状态计数。
+     */
+    public function getMarketingLeadStats(string $startTime, string $endTime, array $filters = []): array
+    {
+        $params = array_intersect_key($filters, ['scenarioId' => true, 'scenarioAlias' => true, 'campaignId' => true]);
+        $params['startTime'] = $startTime;
+        $params['endTime'] = $endTime;
+        return $this->request('GET', '/stats/marketing-leads', $params);
     }
 
     /** 线索详情：内联 customer（PII 加密，含车牌）/ campaign / campaignCallRecord。 */
@@ -805,7 +820,22 @@ class RcsOpenApiClient
      */
     public function getOutboundDailyStats(?string $date = null): array
     {
+        return $this->getOutboundDailyStatsWithFilters($date);
+    }
+
+    /**
+     * 查询指定日外呼统计并按场景或营销计划筛选。
+     * @param string|null $date YYYY-MM-DD（北京时区），缺省为今天。
+     * @param array $filters 可选 scenarioId、scenarioAlias（模板别名）、campaignId，精确匹配并取交集。
+     */
+    public function getOutboundDailyStatsWithFilters(?string $date = null, array $filters = []): array
+    {
         $params = $date !== null ? ['date' => $date] : [];
+        $params += array_intersect_key($filters, [
+            'scenarioId' => true,
+            'scenarioAlias' => true,
+            'campaignId' => true,
+        ]);
         return $this->request('GET', '/stats/outbound-daily', $params);
     }
 
@@ -825,12 +855,13 @@ class RcsOpenApiClient
     /**
      * 指定营销计划的提取字段取值分布。北京日期范围包含首尾，可查当天已落库的结果。
      */
-    public function getCampaignExtractedFieldStats(string $campaignId, string $startDate, string $endDate): array
+    public function getCampaignExtractedFieldStats(string $campaignId, string $startDate, string $endDate, ?string $marketingOutcome = null): array
     {
         return $this->request('GET', '/stats/campaign-extracted-fields', [
             'campaignId' => $campaignId,
             'startDate' => $startDate,
             'endDate' => $endDate,
+            'marketingOutcome' => $marketingOutcome,
         ]);
     }
 
