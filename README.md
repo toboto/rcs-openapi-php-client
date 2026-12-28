@@ -40,6 +40,12 @@ API 基址和凭据由服务端管理员提供。提取字段统计接口需要�
 
 正式版本见 [CHANGELOG](CHANGELOG.md)。本 SDK 为专有软件。源码公开供查阅，使用和再分发须取得权利方授权。详见 [LICENSE](LICENSE)。
 
+## 立即触发营销计划（1.26.0）
+
+服务端部署 `POST /api/open/v1/campaigns/{id}/trigger` 后，具有营销计划权限的账号可调用 `$plan = $client->triggerCampaign($campaignId);`，按后台“立即触发”规则调度自己等待中或已暂停的普通计划。该操作可能引发真实外呼。
+
+成功返回的计划含 `nextRunAt` 和 `lifecycle`。已暂停的计划可能继续原轮次，已暂停的固定名单计划按恢复规则安排执行。实际拨出时间取决于可拨时段和资源。该操作不保证幂等，超时后请先用 `getCampaign` 和 `listCampaignRounds` 核对结果。
+
 ## 营销线索筛选与统计（1.23.0）
 
 ```php

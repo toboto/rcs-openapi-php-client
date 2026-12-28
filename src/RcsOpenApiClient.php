@@ -479,6 +479,12 @@ class RcsOpenApiClient
         return $this->updateCampaign($id, ['status' => $target]);
     }
 
+    /** 按后台“立即触发”规则提交调度。返回更新后的计划，超时请先回查计划和轮次。 */
+    public function triggerCampaign(string $id): array
+    {
+        return $this->request('POST', '/campaigns/' . rawurlencode($id) . '/trigger');
+    }
+
     /**
      * 便捷方法：整体替换营销计划的线索纳入规则。
      *
