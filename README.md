@@ -40,6 +40,43 @@ API 基址和凭据由服务端管理员提供。提取字段统计接口需要�
 
 正式版本见 [CHANGELOG](CHANGELOG.md)。本 SDK 为专有软件。源码公开供查阅，使用和再分发须取得权利方授权。详见 [LICENSE](LICENSE)。
 
+## 异步批量导出（1.27.0）
+
+需要目标服务端已部署导出任务接口，并为当前凭证或合作方开通对应资源。只读委托令牌不可用。仅导出本账号数据，表格默认提供所有获准导出的字段，敏感字段受单独授权限制。
+
+```php
+// 提交。网络异常重试同一请求时复用原键，每次新导出使用新键。
+$key = bin2hex(random_bytes(16));
+$job = $client->createExportTask([
+    'resource' => 'call_records',
+    'format' => 'xlsx',
+    'filters' => ['startDate' => '2026-12-01', 'endDate' => '2026-12-07',
+                  'scenarioAlias' => 'service_callback', 'marketingOutcome' => 'success'],
+], $key);
+
+// 保存 $job['id']，稍后查询进度。历史页可按资源和状态筛选。
+$page = $client->listExportTasks(['resource' => 'call_records', 'page' => 1]);
+$task = $client->getExportTask($job['id']);
+if ($task['status'] === 'failed') {
+    throw new RuntimeException($task['failureReason']);
+}
+if ($task['canDownload']) {
+    $stream = tmpfile();
+    try {
+        $bytes = $client->downloadExportTask($task['id'], $stream);
+        rewind($stream);
+        // 消费成功下载的文件流。大文件可在初始化客户端时增加 timeout（秒）。
+    } finally {
+        fclose($stream);
+    }
+}
+```
+
+- `call_records` 和 `marketing_leads` 支持 `xlsx`、`csv`，最多 31 个北京时间自然日和 10,000 行。`recordings` 支持 `zip`，最多 7 天、100 条可用录音。
+- 两个日期均必填且含首尾。可选 `agentId`、`campaignId`、`scenarioId`、`scenarioAlias`。通话和录音支持 `marketingOutcome`，线索的 `status` 表示处理状态。
+- `pending` 或 `processing` 时可每 5 秒查询一次。只在 `canDownload` 为 true 时下载，生成后 72 小时过期。超限、录音缺失等后台失败请读取详情的 `errorCode` 和 `failureReason`。
+- `downloadExportTask($id, $stream)` 以 Bearer 鉴权写入可写流并返回字节数，调用方负责关闭。HTTP 错误抛出 `RcsOpenApiException`，例如 410 过期。传输失败请丢弃临时文件，避免使用不完整的内容。
+
 ## 立即触发营销计划（1.26.0）
 
 服务端部署 `POST /api/open/v1/campaigns/{id}/trigger` 后，具有营销计划权限的账号可调用 `$plan = $client->triggerCampaign($campaignId);`，按后台“立即触发”规则调度自己等待中或已暂停的普通计划。该操作可能引发真实外呼。

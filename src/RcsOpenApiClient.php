@@ -637,7 +637,7 @@ class RcsOpenApiClient
 
     /**
      * @param array $params page/pageSize/status/phoneNumber/campaignId/callId/from/to
-     *   + licensePlate(车牌搜索)/scenarioId/scenarioName(外呼场景过滤)/agentId(实际外呼主体)
+     *   + licensePlate(车牌搜索)/scenarioId/scenarioName/scenarioAlias(场景模板别名)/marketingOutcome(本次营销结果)/agentId(实际外呼主体)
      *   + sortBy(startTime|outcome|scenario)/order(asc|desc)
      *   按 outcome/scenario 排序为内存排序，超 1000 条时响应带 sortScanLimited=true。
      *   每条记录附 scenarioId/scenarioName/marketingOutcome。
@@ -650,6 +650,87 @@ class RcsOpenApiClient
     public function getCallRecord(string $id): array
     {
         return $this->request('GET', '/call-records/' . rawurlencode($id));
+    }
+
+    /** 创建通话表、营销线索表或录音包任务。重试同一次提交时沿用原幂等键。 */
+    public function createExportTask(array $input, ?string $idempotencyKey = null): array
+    {
+        $headers = [];
+        if ($idempotencyKey !== null) {
+            if (!preg_match('/\A[a-zA-Z0-9._:-]{1,128}\z/', $idempotencyKey)) {
+                throw new \InvalidArgumentException('Idempotency-Key 限 1～128 位字母、数字或 . _ : -');
+            }
+            $headers[] = 'Idempotency-Key: ' . $idempotencyKey;
+        }
+        return $this->request('POST', '/export-tasks', [], $input, true, [], $headers);
+    }
+
+    /** @param array $params page/pageSize/resource/status */
+    public function listExportTasks(array $params = []): array
+    {
+        return $this->request('GET', '/export-tasks', $params);
+    }
+
+    public function getExportTask(string $id): array
+    {
+        return $this->request('GET', '/export-tasks/' . rawurlencode($id));
+    }
+
+    /**
+     * 流式读取已完成的表格或录音包，返回实际写入字节。失败时由调用方丢弃临时文件。
+     * @param resource $stream 调用方打开并负责关闭的可写二进制流
+     */
+    public function downloadExportTask(string $id, $stream): int
+    {
+        if (!$this->accessToken) {
+            throw new \RuntimeException('未鉴权：请先 authenticate() 或传入 accessToken');
+        }
+        if (!is_resource($stream) || get_resource_type($stream) !== 'stream'
+            || !strpbrk(stream_get_meta_data($stream)['mode'], 'waxc+')) {
+            throw new \InvalidArgumentException('需要可写文件流');
+        }
+
+        $directLoopback = $this->requiresDirectLoopback();
+        $ch = curl_init($this->baseUrl . '/api/open/v1/export-tasks/' . rawurlencode($id) . '/download');
+        if ($directLoopback) {
+            curl_setopt($ch, CURLOPT_NOPROXY, '*');
+        }
+        curl_setopt($ch, CURLOPT_FOLLOWLOCATION, false);
+        curl_setopt($ch, CURLOPT_TIMEOUT, $this->timeout);
+        curl_setopt($ch, CURLOPT_HTTPHEADER, ['Authorization: Bearer ' . $this->accessToken]);
+        $bytes = 0;
+        $errorBody = '';
+        $invalidType = false;
+        curl_setopt($ch, CURLOPT_WRITEFUNCTION, static function ($curl, string $chunk) use ($stream, &$bytes, &$errorBody, &$invalidType): int {
+            if (curl_getinfo($curl, CURLINFO_HTTP_CODE) !== 200) {
+                $errorBody .= substr($chunk, 0, 65536 - strlen($errorBody));
+                return strlen($chunk);
+            }
+            $mime = strtolower(trim(explode(';', (string) curl_getinfo($curl, CURLINFO_CONTENT_TYPE))[0]));
+            if (!in_array($mime, ['application/zip', 'text/csv', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'], true)) {
+                $invalidType = true;
+                return 0;
+            }
+            $written = fwrite($stream, $chunk);
+            $bytes += (int) $written;
+            return (int) $written;
+        });
+        try {
+            $result = curl_exec($ch);
+            $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            if ($status >= 300) {
+                throw self::responseError(json_decode($errorBody, true), $status);
+            }
+            if ($result === false && !$invalidType) {
+                throw new \RuntimeException('下载导出文件失败: ' . curl_error($ch));
+            }
+            if ($status !== 200 || $bytes === 0 || $invalidType) {
+                throw new RcsOpenApiException('invalid_response', '未收到有效的导出文件', $status);
+            }
+            return $bytes;
+        } finally {
+            curl_close($ch);
+        }
     }
 
     /** 分页查询关联通话的出站短信。 */
@@ -974,6 +1055,18 @@ class RcsOpenApiClient
         return $this->sendRequest($method, $url, $headers, $body, $directLoopback, $okExtra);
     }
 
+    private static function responseError($data, int $status): RcsOpenApiException
+    {
+        $code = $data['error']['code'] ?? ($status < 400 ? 'http_redirect' : 'unknown');
+        $message = $data['error']['message'] ?? ($status < 400 ? '开放 API 返回重定向（HTTP ' . $status . '）' : '请求失败');
+        $requestId = $data['error']['requestId'] ?? null;
+        $details = $data['error']['details'] ?? null;
+        return new RcsOpenApiException($code, $message, $status,
+            is_string($requestId) ? $requestId : null,
+            is_array($details) ? $details : null,
+            is_bool($data['error']['retryable'] ?? null) ? $data['error']['retryable'] : null);
+    }
+
     private function sendRequest(string $method, string $url, array $headers, ?array $body, bool $directLoopback, array $okExtra, ?callable $validateResponse = null): array
     {
         $ch = curl_init($url);
@@ -1002,14 +1095,7 @@ class RcsOpenApiClient
         $data = json_decode($resp, true);
         // $okExtra 里的状态码视为成功并返回 body（如 from-call 的 409 需带回 leadId）
         if ($status >= 300 && !in_array($status, $okExtra, true)) {
-            $code = $data['error']['code'] ?? ($status < 400 ? 'http_redirect' : 'unknown');
-            $message = $data['error']['message'] ?? ($status < 400 ? '开放 API 返回重定向（HTTP ' . $status . '）' : '请求失败');
-            $requestId = $data['error']['requestId'] ?? null;
-            $details = $data['error']['details'] ?? null;
-            throw new RcsOpenApiException($code, $message, $status,
-                is_string($requestId) ? $requestId : null,
-                is_array($details) ? $details : null,
-                is_bool($data['error']['retryable'] ?? null) ? $data['error']['retryable'] : null);
+            throw self::responseError($data, $status);
         }
         if ($validateResponse === null && $resp === '' && in_array($status, [204, 205], true)) {
             return [];
