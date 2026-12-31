@@ -44,9 +44,11 @@ class RcsOpenApiClient
     private $partnerLogin;
     /** @var array|null 三方 SSO 后端 origin 与独立凭证 */
     private $delegatedSso;
+    /** @var array|null 合作方计费后端 origin 与独立凭证 */
+    private $partnerCredit;
 
     /**
-     * @param array $config baseUrl(必填)、accessKeyId、secretKey、piiAesKey、accessToken、timeout、delegatedSso(origin/clientId/clientSecret)
+     * @param array $config baseUrl(必填)、accessKeyId、secretKey、piiAesKey、accessToken、timeout、delegatedSso、partnerCredit（各自配置 origin/clientId/clientSecret）
      */
     public function __construct(array $config)
     {
@@ -58,6 +60,7 @@ class RcsOpenApiClient
         $this->secretKey = $config['secretKey'] ?? null;
         $this->accessToken = $config['accessToken'] ?? null;
         $this->timeout = $config['timeout'] ?? 15;
+        $this->partnerCredit = $config['partnerCredit'] ?? null;
         $this->partnerLogin = $config['partnerLogin'] ?? null;
         $this->delegatedSso = $config['delegatedSso'] ?? null;
         $this->pii = isset($config['piiAesKey']) ? new PiiDecryptor($config['piiAesKey']) : null;
@@ -193,6 +196,84 @@ class RcsOpenApiClient
     public function validateDelegatedSsoSession(string $requestId): array
     {
         return $this->requestDelegatedSso('POST', '/sessions/validate', ['requestId' => $requestId]);
+    }
+
+    public function getCreditAccount(): array
+    {
+        return $this->request('GET', '/credit/account');
+    }
+
+    public function getCreditCatalog(): array
+    {
+        return $this->request('GET', '/credit/catalog');
+    }
+
+    public function listCreditHistory(array $params = []): array
+    {
+        return $this->request('GET', '/credit/history', $params);
+    }
+
+    public function listCreditOrders(array $params = []): array
+    {
+        return $this->request('GET', '/credit/orders', $params);
+    }
+
+    public function getPartnerCreditCatalog(string $merchantId): array
+    {
+        return $this->postPartnerCredit('/catalog', ['merchantId' => $merchantId]);
+    }
+
+    public function createPartnerCreditOrder(array $input): array
+    {
+        self::requireCreditField($input, 'planId');
+        if (!is_string($input['requestKey'] ?? null) || !preg_match('/\A[A-Za-z0-9._:-]{8,100}\z/', $input['requestKey'])) {
+            throw new \InvalidArgumentException('requestKey 必须为 8 至 100 位字母、数字或 . _ : -');
+        }
+        if (!is_int($input['expectedVersion'] ?? null) || $input['expectedVersion'] < 1) {
+            throw new \InvalidArgumentException('expectedVersion 必须为正整数');
+        }
+        if (!in_array($input['channel'] ?? null, ['wechat', 'alipay'], true)) {
+            throw new \InvalidArgumentException('channel 必须为 wechat 或 alipay');
+        }
+        if (array_key_exists('amountCents', $input)) {
+            $amount = $input['amountCents'];
+            if (!is_int($amount) || $amount < 1000 || $amount > 100000000 || $amount % 100 !== 0) {
+                throw new \InvalidArgumentException('amountCents 以分为单位，须为 1000 至 100000000 之间的整数且为 100 的倍数');
+            }
+        }
+        return $this->postPartnerCredit('/orders', $input);
+    }
+
+    public function getPartnerCreditOrderStatus(array $input): array
+    {
+        self::requireCreditField($input, 'orderId');
+        return $this->postPartnerCredit('/order-status', $input);
+    }
+
+    public function cancelPartnerCreditOrder(array $input): array
+    {
+        self::requireCreditField($input, 'orderId');
+        return $this->postPartnerCredit('/order-cancel', $input);
+    }
+
+    private static function requireCreditField(array $body, string $field): void
+    {
+        $value = $body[$field] ?? null;
+        if (!is_string($value) || !preg_match('/\S/u', $value) || preg_match('/[\x00-\x1f\x7f]/', $value)) {
+            throw new \InvalidArgumentException($field . ' 必须为非空字符串且不含控制字符');
+        }
+    }
+
+    private function postPartnerCredit(string $path, array $body): array
+    {
+        self::requireCreditField($body, 'merchantId');
+        $authorization = self::basicAuthorization($this->partnerCredit, 'partnerCredit');
+        $origin = $this->partnerCredit['origin'] ?? null;
+        if (!is_string($origin) || !self::isHttpsOrigin($origin)) {
+            throw new \InvalidArgumentException('partnerCredit.origin 必须是 HTTPS 根地址');
+        }
+        $url = rtrim($origin, '/') . '/api/partner/v1/sso/credit' . $path;
+        return $this->sendRequest('POST', $url, ['Accept: application/json', $authorization], $body, false, []);
     }
 
     private static function basicAuthorization($config, string $label): string

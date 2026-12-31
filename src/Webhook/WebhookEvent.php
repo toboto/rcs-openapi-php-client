@@ -14,7 +14,8 @@ use Rcs\OpenApi\PiiDecryptor;
  * 信封结构（服务端统一封装）：
  *   {
  *     id:         "<投递ID，也是幂等去重键>",
- *     type:       "lead.created" | "device.offline" | "device.alarm",
+ *     type:       "credit.changed" | "lead.created" | "outbound_call.finished" |
+ *                 "device.offline" | "device.alarm" | "sim.registered",
  *     apiVersion: "1.0",
  *     occurredAt: "<ISO8601>",
  *     account:    { userId: "<RCS 用户ID>" },
@@ -28,6 +29,7 @@ class WebhookEvent
     const TYPE_LEAD_CREATED   = 'lead.created';
     const TYPE_DEVICE_OFFLINE = 'device.offline';
     const TYPE_DEVICE_ALARM   = 'device.alarm';
+    const TYPE_CREDIT_CHANGED = 'credit.changed';
     const TYPE_SIM_REGISTERED = 'sim.registered';
     const TYPE_OUTBOUND_CALL_FINISHED = 'outbound_call.finished';
 
@@ -83,6 +85,16 @@ class WebhookEvent
     public function envelope(): array
     {
         return $this->envelope;
+    }
+
+    public function isCreditChanged(): bool
+    {
+        return $this->type() === self::TYPE_CREDIT_CHANGED;
+    }
+
+    public function creditChanged(): ?array
+    {
+        return $this->isCreditChanged() ? $this->data() : null;
     }
 
     public function isOutboundCallFinished(): bool

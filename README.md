@@ -109,3 +109,30 @@ $stats = $client->getOutboundDailyStatsWithFilters('2026-12-01', [
 
 原有 `getOutboundDailyStats($date)` 调用继续可用。三个筛选项均可选，同时传入时取交集。传 `null` 日期时查询北京时间今天。
 场景 ID 和模板别名按查询时的营销计划绑定匹配。
+
+## 计费与对账
+
+普通查询使用 Bearer 凭证。合作方接口使用独立的后端 Basic 凭证。在构造参数中单独配置 `partnerCredit` 数组，包含 `origin`、`clientId` 和 `clientSecret`。地址填 VAS 的 HTTPS 根地址，SDK 禁止自动跟随重定向。业务参数沿用 API 的 camelCase 字段。
+
+下单前先查询商户可购额度。用所选商品的 `id` 和正整数 `version` 分别填写 `planId` 和 `expectedVersion`，从返回的 `channels` 中选择 `wechat` 或 `alipay`。渠道列表为空时无法在线支付。
+
+| 方法 | HTTP 请求 | 说明 |
+| --- | --- | --- |
+| `getCreditAccount()` | `GET /api/open/v1/credit/account` | 查询账户和余额。可用净额看 `availableCredits`，有效批次和免费场景见 `trialGrants`、`freeScenarios`。 |
+| `getCreditCatalog()` | `GET /api/open/v1/credit/catalog` | 查询当前账号可购商品和渠道。 |
+| `listCreditHistory(params)` | `GET /api/open/v1/credit/history` | 查询额度流水，支持 `kind`、`ledgerKind`、`scenarioAlias`、`orderId`，响应含 `ledgerTypes`。 |
+| `listCreditOrders(params)` | `GET /api/open/v1/credit/orders` | 查询购买记录，支持 `orderId`、`orderStatus`、`paymentStatus`、`channel`、`paidStartTime`、`paidEndTime`。 |
+| `getPartnerCreditCatalog(merchantId)` | `POST /api/partner/v1/sso/credit/catalog` | 查询绑定商户可购商品。 |
+| `createPartnerCreditOrder(input)` | `POST /api/partner/v1/sso/credit/orders` | 提交 `merchantId`、`requestKey`、`planId`、`expectedVersion`、`channel`。按需充值另传 `amountCents`，固定套餐省略。保存 `orderId`，浏览器跳转 `checkoutUrl`。 |
+| `getPartnerCreditOrderStatus(input)` | `POST /api/partner/v1/sso/credit/order-status` | 传入 `merchantId` 和 `orderId` 查单。以 `order.status` 为 `credited` 确认到账。 |
+| `cancelPartnerCreditOrder(input)` | `POST /api/partner/v1/sso/credit/order-cancel` | 用同一组标识取消本合作方为该商户当前绑定账号创建的待付款订单。返回 `closed` 表示已关闭，若已支付则以实际到账结果为准。超时时先查单。 |
+
+**充值金额以分为单位。** 例如充值 100 元传 `amountCents: 10000`。线上按需充值须传整数，范围为 1000 至 100000000 分，须为 100 的倍数且不低于商品的 `minimumCents`。
+
+下单时把 `requestKey` 放进 JSON 请求体，使用 8 至 100 位英文字母、数字或 `.`、`_`、`:`、`-`。同一次下单重试时复用原键和原参数。SDK 不自动重试下单。支付由浏览器打开 `checkoutUrl` 完成。
+
+流水的 `orderId` 匹配该订单的购买到账和购买额度到期记录。购买记录的 `paymentStatus` 中，`unpaid` 包括线上关闭和线下作废，`unconfirmed` 表示待付款或待确认。
+
+两个列表均支持 `startTime`、`endTime`（含起点、不含终点，带时区的 ISO 时间）、`pageSize`（1 至 100）及 `cursor`。翻页传回 `nextCursor`，筛选变化时清空游标。
+
+收到 `credit.changed` 后先验签，调用事件对象的 `creditChanged()` 取得变动数据，按 `ledgerId` 去重。`mode` 为入账时的计费模式，`delta` 为额度变动，`balanceAfter` 为入账净余额快照。通知可能乱序，发送提醒前可查询当前余额。
